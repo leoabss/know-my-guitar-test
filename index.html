@@ -2593,7 +2593,30 @@ const ChordLab = (() => {
     const outs = meta.notes.filter(x => x.out);
     if (outs.length && meta.allIn) meta.origin += ` Con tu edición suma notas de fuera de la escala: ${outs.map(x => N(x.n)).join(', ')}.`;
     meta.rowId = rowId;
+    const st = SCALE_ROWS.includes(rowId) ? scaleTargets(c, rowId) : null;
+    if (st && st.length) meta.targets = st;
     return meta;
+  }
+  /* "Hacia dónde suele ir" dentro de la escala de la que sale el acorde (no siempre la principal):
+     Cm prestado de Do menor → Fm, A♭, B♭, E♭, G; no F, G, Am, Dm de Do mayor.
+     Desplazamientos en semitonos desde la tónica de esa escala; q explícita = calidad fija (V mayor). */
+  const SCALE_ROWS = ['principal', 'relative', 'parallel', 'harmonic', 'melodic', 'dorian', 'phrygian', 'lydian', 'mixolydian', 'locrian'];
+  const GOES_MAJ = { 0: [5, 7, 9, 2], 2: [7, 11], 4: [9, 5], 5: [7, 0, 2], 7: [0, 9], 9: [2, 5], 11: [0], 6: [11, 7], 10: [0, 5], 3: [8, 5], 1: [7, 0], 8: [10, 7] };
+  const GOES_MIN = { 0: [5, { o: 7, q: 'M' }, 8, 10, 3], 2: [{ o: 7, q: 'M' }, 7], 3: [8, 5, 10], 5: [{ o: 7, q: 'M' }, 0, 10], 7: [0, 8], 8: [10, { o: 7, q: 'M' }, 5],
+    10: [0, 3, 8], 11: [0], 9: [2, { o: 7, q: 'M' }], 1: [{ o: 7, q: 'M' }, 0], 6: [{ o: 7, q: 'M' }, 0], 4: [9, 5] };
+  function scaleTargets(c, rowId) {
+    const r = rows.find(x => x.id === rowId); if (!r) return null;
+    const R = r.balls[0].chords[0], minorRow = R.q === 'm' || R.q === 'd';
+    const d = H.mod(H.pc(c.root) - H.pc(R.root), 12), table = minorRow ? GOES_MIN : GOES_MAJ;
+    const out = [];
+    (table[d] || [0]).forEach(e => {
+      const o = typeof e === 'number' ? e : e.o;
+      const s = H.mod(H.pc(R.root) + o - H.pc(tonic), 12);
+      let q = typeof e === 'number' ? null : e.q, sev = q === 'M' && P.level >= 7 ? 'm' : undefined;   // V explícito = dominante (G7); en tríadas vale G o G7
+      if (!q) { const b = r.balls.find(x => x.chords.length === 1 && H.mod(H.pc(x.chords[0].root) - H.pc(R.root), 12) === o); if (!b) return; q = qClass(b.chords[0]); sev = b.chords[0].sev || null; }
+      if (!out.some(t => t.s === s && t.q === q)) out.push({ s, q, sev });
+    });
+    return out;
   }
 
   /* ---------------- Catálogo transpuesto ---------------- */
@@ -2716,7 +2739,7 @@ const ChordLab = (() => {
     const col = colorOf(b.row), tc = textOn(col), c0 = b.chords[0];
     const name = b.chords.map(CN).join('–');
     const v = b.chords.map(c => ({ ps: H.voicing(c) }));
-    return `<div class="lb ${b.chords.length > 1 ? 'pair' : ''}" data-row="${b.row}" data-key="${esc(b.key)}" data-semis="${H.semisFrom(c0, tonic)}" data-q="${qClass(c0)}" style="--c:${col};--t:${tc}">
+    return `<div class="lb ${b.chords.length > 1 ? 'pair' : ''}" data-row="${b.row}" data-key="${esc(b.key)}" data-semis="${H.semisFrom(c0, tonic)}" data-q="${qClass(c0)}" data-sev="${c0.sev || ''}" style="--c:${col};--t:${tc}">
       <button class="lb-c ${name.length > 8 && b.chords.length < 2 ? 'long' : ''}" title="Clic: agregar a la progresión">${name}</button>
       <div class="lb-r">${esc(b.meta.big)}</div>
       <div class="lb-r2">${esc(b.meta.small || '')}</div>
@@ -2874,6 +2897,8 @@ const ChordLab = (() => {
       text = 'El bajo baja una quinta (o sube una cuarta): es el movimiento de fundamental más fuerte de la armonía.';
       if (H.major3(a)) { const third = H.add(a.root, 2, 4); if (H.mod(H.pc(b.root) - H.pc(third), 12) === 1) text += ` La 3ª de ${an} (${N(third)}) funciona como sensible: sube medio tono a ${N(b.root)}.`; }
     }
+    else if (ds === 11) { tag = 'bajo ↓ ½ tono'; text = `El bajo baja medio tono hasta ${bn}: conexión cromática muy fluida (típica de ♭VI → V).`; }
+    else if (ds === 1) { tag = 'bajo ↑ ½ tono'; text = `El bajo sube medio tono hasta ${bn}: movimiento cromático con mucho impulso.`; }
     else if (ds === 2) { tag = 'sube un tono'; text = 'El bajo sube por grado conjunto: movimiento suave y con impulso (como IV → V o ♭VI → ♭VII).'; }
     else if (ds === 10) { tag = 'baja un tono'; text = 'El bajo baja por grado conjunto: movimiento natural y fluido.'; }
     else if ([3, 4, 8, 9].includes(ds)) { tag = plural(common.length); text = `Relación de terceras: ${an} y ${bn} comparten notas, por eso el cambio suena suave aunque cambie el color.`; }
@@ -2889,8 +2914,9 @@ const ChordLab = (() => {
     // Sin calidad explícita, se usa la del acorde de tu escala en ese grado (después de G: C y Am, no Cm).
     const pq = {}; (rows[0] ? rows[0].balls : []).forEach(x => { pq[H.semisFrom(x.chords[0], tonic)] = qClass(x.chords[0]); });
     $$('.lb', el).forEach(b => {
-      const skip = b.classList.contains('pair') || b.dataset.row === 'color';
-      const on = !skip && targets && targets.some(t => +b.dataset.semis === t.s && b.dataset.q === (t.q || pq[t.s] || b.dataset.q));
+      // Solo se marcan acordes de las filas de escalas: en los recursos, un A♭7 o un F7 no es "el mismo" acorde que A♭ o F.
+      const skip = !SCALE_ROWS.includes(b.dataset.row);
+      const on = !skip && targets && targets.some(t => +b.dataset.semis === t.s && b.dataset.q === (t.q || pq[t.s] || b.dataset.q) && (t.sev === undefined || b.dataset.sev === (t.sev || '')));
       b.classList.toggle('goal', !!on);
       const old = b.querySelector('.lb-why'); if (old) old.remove();
       if (on && src) {
