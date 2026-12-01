@@ -249,6 +249,9 @@ body.wide main{max-width:1560px}
 .lb.goal{background:rgba(255,208,138,.13);box-shadow:inset 0 0 0 2px var(--accent2)}
 .lb-why{position:absolute;top:-4px;left:50%;transform:translateX(-50%);z-index:2;display:flex;align-items:center;gap:3px;font-size:.6rem;font-weight:700;background:#3a2a17;color:var(--accent2);border:1px solid var(--accent2);border-radius:6px;padding:0 3px 0 5px;cursor:pointer;max-width:118px;white-space:nowrap;line-height:1.5}
 .lb-why span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.lb-why i{font-style:normal;flex:0 0 auto;opacity:.85}
+.lwhy{margin:4px 0;padding-left:18px}
+.lwhy li{margin:3px 0}
 .lb-why b{flex:0 0 auto;display:inline-block;background:var(--accent2);color:#1b130a;border-radius:50%;width:12px;height:12px;line-height:12px;text-align:center;font-size:.58rem;margin-left:2px}
 .lb-why:hover{background:var(--accent2);color:#1b130a}
 .lb.goal .lb-in{top:auto;bottom:-2px}
@@ -2620,13 +2623,15 @@ const ChordLab = (() => {
   }
 
   /* ---------------- Catálogo transpuesto ---------------- */
-  function refTonic(ref) {
-    if (ref === 'rel') return P.minor ? tonic : H.add(tonic, 5, 9);
-    if (ref === 'par') return tonic;
-    return P.minor ? H.add(tonic, 2, 3) : tonic;
+  /* Tónica de referencia de un ejemplo. K (opcional) = otra casa {T, minor}, p. ej. una casa temporal. */
+  function refTonic(ref, K) {
+    const T = K ? K.T : tonic, minor = K ? K.minor : P.minor;
+    if (ref === 'rel') return minor ? T : H.add(T, 5, 9);
+    if (ref === 'par') return T;
+    return minor ? H.add(T, 2, 3) : T;
   }
-  function catChords(item) {
-    const ref = refTonic(item.ref);
+  function catChords(item, K) {
+    const ref = refTonic(item.ref, K);
     return item.p.split(/\s+/).map(tok => {
       const c = H.slashToInv(H.parseRoman(tok, ref));
       const cl = classify(c);
@@ -2863,16 +2868,19 @@ const ChordLab = (() => {
       const d = ROW_DEFS[ROW_IDX[helpRow]], r = rows.find(x => x.id === helpRow);
       body = `<div class="lx-head"><span class="lx-ball" style="--c:${colorOf(helpRow)};--t:${textOn(colorOf(helpRow))}">?</span><div><b>${esc(r ? r.title : d.short)}</b><p>${esc(LAB_ROW_HELP[helpRow] || '')}</p></div></div>`;
     } else if (whyFor) {
-      const r = relation(whyFor.src, whyFor.tgt), cs = colorOf(whyFor.src.row), ct = colorOf(whyFor.tgt.row);
+      const r = relation(whyFor.src, whyFor.tgt), cs = colorOf(whyFor.src.row), ct = colorOf(whyFor.tgt.row), g = whyFor.goal || { reasons: [] };
+      const pats = g.reasons.filter(x => x.kind === 'p');
       body = `<div class="lx-head"><span class="lx-ball" style="--c:${cs};--t:${textOn(cs)}">${CN(whyFor.src)}</span><span class="larr">→</span><span class="lx-ball" style="--c:${ct};--t:${textOn(ct)}">${CN(whyFor.tgt)}</span>
-        <div><b>${esc(r.tag)}</b> <span class="muted small">(${esc(H.roman(whyFor.src, tonic))} → ${esc(H.roman(whyFor.tgt, tonic))})</span><p>${r.text}</p>
+        <div><span class="muted small">${esc(H.roman(whyFor.src, tonic))} → ${esc(H.roman(whyFor.tgt, tonic))}${whyFor.key ? ` · contexto: suena a <b>${esc(whyFor.key)}</b>` : ''}</span>
+        ${g.reasons.some(x => x.kind === 't') ? `<p><b>Movimiento: ${esc(r.tag)}.</b> ${r.text}</p>` : `<p><b>${esc(r.tag)}.</b> ${r.text}</p>`}
+        ${pats.length ? `<p><b>Según tu progresión:</b></p><ul class="lwhy">${pats.map(x => `<li>${x.text}</li>`).join('')}</ul>` : ''}
         <p class="muted small">Son tendencias habituales, no reglas. Haz clic en la bola para agregarla.</p></div></div>`;
     } else if (hover) body = explainHTML(hover, false) + '<p class="muted small">Vista previa: haz clic en la bola para agregarla.</p>';
     else if (sel != null && prog[sel]) body = `<div class="lx-cols"><div>${explainHTML(prog[sel], true)}</div><div>${editorHTML(sel)}</div></div>`;
     else body = '<p class="muted">Pasa el mouse (o mantén pulsada) una bola para ver de dónde sale y qué hace. Haz clic en un acorde de la progresión para editarlo.</p>';
     p.innerHTML = `<button class="lx-toggle" data-a="panel">${P.panelOpen ? '▾' : '▴'} Explicación${sel != null && !hover && !helpRow ? ' y editor' : ''}</button><div class="lx-body">${body}</div>`;
+    highlightGoals(contextProg());
     const target = whyFor ? whyFor.src : hover || (sel != null ? prog[sel] : null);
-    highlightGoals(target ? describe(target).targets : null, target);
     if (P.showFb && target && $('#labFb', el)) drawShape(target);
   }
   /* Por qué el acorde b suena bien después de a: etiqueta corta + explicación. */
@@ -2908,25 +2916,117 @@ const ChordLab = (() => {
     if (moves.length) text += ` Se mueven por semitono: ${moves.slice(0, 3).join('; ')}.`;
     return { tag, text };
   }
-  let goalSrc = null, whyFor = null;
-  function highlightGoals(targets, src) {
-    goalSrc = targets && src ? src : null;
-    // Sin calidad explícita, se usa la del acorde de tu escala en ese grado (después de G: C y Am, no Cm).
-    const pq = {}; (rows[0] ? rows[0].balls : []).forEach(x => { pq[H.semisFrom(x.chords[0], tonic)] = qClass(x.chords[0]); });
-    $$('.lb', el).forEach(b => {
-      // Solo se marcan acordes de las filas de escalas: en los recursos, un A♭7 o un F7 no es "el mismo" acorde que A♭ o F.
-      const skip = !SCALE_ROWS.includes(b.dataset.row);
-      const on = !skip && targets && targets.some(t => +b.dataset.semis === t.s && b.dataset.q === (t.q || pq[t.s] || b.dataset.q) && (t.sev === undefined || b.dataset.sev === (t.sev || '')));
-      b.classList.toggle('goal', !!on);
-      const old = b.querySelector('.lb-why'); if (old) old.remove();
-      if (on && src) {
-        const ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (!ball) return;
-        const r = relation(src, ball.chords[0]);
-        b.insertAdjacentHTML('afterbegin', `<button class="lb-why" data-why="1" title="¿Por qué suena bien después de ${esc(H.chordName(src))}?"><span>${esc(r.tag)}</span><b>?</b></button>`);
+  /* ================= Posibilidades según la progresión =================
+     Desde donde estés (el acorde seleccionado o, si no hay, el último; con el mouse encima de una bola,
+     como si la agregaras), se marcan todos los movimientos con sentido:
+       1) resolución natural del último acorde, en su escala de origen (o en la casa temporal);
+       2) continuar o completar patrones del catálogo (géneros, cadencias, clichés, loops);
+       3) si los últimos acordes ya suenan a otra tonalidad, esa se usa como casa temporal. */
+  let goalSrc = null, whyFor = null, goalMap = new Map(), goalKey = null;
+  function contextProg() {
+    if (whyFor) return whyFor.ctx;
+    const anchor = sel != null ? sel : prog.length - 1;
+    const base = anchor >= 0 ? prog.slice(0, anchor + 1) : [];
+    return hover ? base.concat([hover]) : base;
+  }
+  const KEYS = (() => {
+    const out = [];
+    for (let k = 0; k < 12; k++) {
+      out.push({ pc: k, minor: false, set: new Set(H.SCALES.major.map(x => (x + k) % 12)) });
+      out.push({ pc: k, minor: true, set: new Set(H.SCALES.minor.concat([9, 11]).map(x => (x + k) % 12)) });   // menor natural + 6ª y 7ª elevadas
+    }
+    return out;
+  })();
+  const keyLabel = k => `${H.name(H.bestTonic(k.pc, k.minor))} ${k.minor ? 'menor' : 'mayor'}`;
+  /* ¿Los últimos acordes ya suenan a otra tonalidad? (al menos 3, y 2 de ellos fuera de tu escala) */
+  function detectKey(ctx) {
+    const win = ctx.slice(-4); if (win.length < 3) return null;
+    const fits = (c, k) => H.pcs(c).every(p => k.set.has(p));
+    const home = KEYS.find(k => k.pc === P.tonicPc && k.minor === P.minor);
+    const homeStrict = new Set(H.SCALES[P.minor ? 'minor' : 'major'].map(x => (x + P.tonicPc) % 12));
+    if (win.filter(c => !H.pcs(c).every(p => homeStrict.has(p))).length < 2) return null;
+    let best = null;
+    KEYS.forEach(k => {
+      if (k === home || !win.every(c => fits(c, k))) return;
+      let sc = 0;
+      win.forEach((c, i) => {
+        const isTonic = H.pc(c.root) === k.pc && (k.minor ? H.minor3(c) : H.major3(c) || c.power || c.sus);
+        if (isTonic) sc += 3;
+        const prev = win[i - 1];
+        if (isTonic && prev && H.mod(H.pc(prev.root) - k.pc, 12) === 7 && H.major3(prev)) sc += 3;   // V → I en esa tonalidad
+      });
+      if (H.pc(win[win.length - 1].root) === k.pc) sc += 1;
+      if (!best || sc > best.sc) best = { k, sc };
+    });
+    return best && best.sc >= 3 ? best.k : null;
+  }
+  /* Resoluciones naturales de un acorde dentro de una tonalidad cualquiera (para la casa temporal). */
+  function keyTargets(c, k) {
+    const sc = H.SCALES[k.minor ? 'minor' : 'major'], d = H.mod(H.pc(c.root) - k.pc, 12), out = [];
+    const triadAt = o => { const i = sc.indexOf(o); if (i < 0) return null; const t = H.mod(sc[(i + 2) % 7] - o, 12), f = H.mod(sc[(i + 4) % 7] - o, 12), s7 = H.mod(sc[(i + 6) % 7] - o, 12);
+      return { q: t === 4 ? (f === 8 ? 'A' : 'M') : (f === 6 ? 'd' : 'm'), sev: s7 === 11 ? 'M' : s7 === 10 ? 'm' : 'd' }; };
+    ((k.minor ? GOES_MIN : GOES_MAJ)[d] || [0]).forEach(e => {
+      const o = typeof e === 'number' ? e : e.o, tr = typeof e === 'number' ? triadAt(o) : { q: e.q, sev: 'm' };
+      if (!tr) return;
+      out.push({ s: H.mod(k.pc + o - P.tonicPc, 12), q: tr.q, sev: P.level >= 7 ? tr.sev : undefined });
+    });
+    return out;
+  }
+  /* Patrones del catálogo que tu progresión está siguiendo: devuelve el acorde que vendría después. */
+  function patternNexts(ctx, K) {
+    const out = [], items = allCatalog().concat(LAB_GUIDE.homeEx.map(x => Object.assign({ cat: 'Práctica' }, x)));
+    items.forEach(it => {
+      let ch; try { ch = catChords(it, K); } catch (e) { return; }
+      if (ch.length < 2) return;
+      const loop = !['Cadencia', 'Cliché'].includes(it.cat);
+      const minK = ['Cadencia', 'Cliché'].includes(it.cat) ? 1 : 2;     // en géneros se piden 2 acordes seguidos para no marcar de más
+      for (let k = Math.min(ch.length, ctx.length); k >= minK; k--) {
+        const tail = ctx.slice(-k);
+        if (!tail.every((x, i) => sameCore(x, ch[i]))) continue;
+        const done = k === ch.length;
+        if (done && !loop) break;
+        const next = done ? ch[0] : ch[k];
+        const names = ch.map(c => esc(H.chordName(c))).join(' – ');
+        out.push({ chord: next, item: it, loop: done,
+          tag: (done ? '↺ ' : '→ ') + it.n.replace(/ \/.*$/, '').replace(/"/g, ''),
+          text: (done ? `Vuelve al inicio del loop <b>${esc(it.n)}</b> (${names}).` : `Sigue <b>${esc(it.n)}</b> <span class="muted">(${esc(it.cat)})</span>: ${names}. Llevas ${k} de ${ch.length}.${it.t ? ' ' + esc(it.t) : ''}`) + ` En el patrón sigue <b>${esc(H.chordName(next))}</b>.` });
+        break;
       }
     });
+    return out;
+  }
+  function highlightGoals(ctx) {
+    goalMap = new Map(); goalKey = null;
+    const src = ctx && ctx.length ? ctx[ctx.length - 1] : null;
+    goalSrc = src;
+    $$('.lb', el).forEach(b => { b.classList.remove('goal'); const old = b.querySelector('.lb-why'); if (old) old.remove(); });
     const hint = $('#labGoalHint', el);
-    if (hint) hint.innerHTML = goalSrc ? `<span class="goal-sw"></span> Borde amarillo: lo que suele sonar bien después de <b>${CN(goalSrc)}</b>${hover ? ' (vista previa)' : ' (acorde seleccionado)'}. Pulsa <b>?</b> en la etiqueta para saber por qué.` : '';
+    if (!src) { if (hint) hint.innerHTML = ''; return; }
+    const tk = detectKey(ctx); goalKey = tk ? keyLabel(tk) : null;
+    // 1) resoluciones del último acorde
+    const tend = tk ? keyTargets(src, tk) : describe(src).targets;
+    const pq = {}; (rows[0] ? rows[0].balls : []).forEach(x => { pq[H.semisFrom(x.chords[0], tonic)] = qClass(x.chords[0]); });
+    // 2) patrones (en tu casa y, si la hay, en la casa temporal)
+    const homes = [null]; if (tk) homes.unshift({ T: H.bestTonic(tk.pc, tk.minor), minor: tk.minor });
+    const pats = []; homes.forEach(K => patternNexts(ctx, K).forEach(x => { if (!pats.some(y => y.item.n === x.item.n && sameCore(y.chord, x.chord))) pats.push(x); }));
+    const sevOk = (want, have) => !want || P.level < 7 || want === (have || null) || (have && want === have);
+    let count = 0;
+    $$('.lb', el).forEach(b => {
+      if (b.classList.contains('pair')) return;
+      const ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (!ball) return;
+      const c0 = ball.chords[0], reasons = [];
+      if (SCALE_ROWS.includes(b.dataset.row) && tend.some(t => +b.dataset.semis === t.s && b.dataset.q === (t.q || pq[t.s] || b.dataset.q) && (t.sev === undefined || b.dataset.sev === (t.sev || ''))))
+        reasons.push(Object.assign({ kind: 't' }, relation(src, c0)));
+      pats.forEach(pt => { if (sameCore(pt.chord, c0) && sevOk(pt.chord.sev, c0.sev) && (SCALE_ROWS.includes(b.dataset.row) || b.dataset.row === pt.chord.row)) reasons.push({ kind: 'p', tag: pt.tag, text: pt.text }); });
+      if (!reasons.length) return;
+      count++;
+      const id = b.dataset.row + '|' + b.dataset.key; goalMap.set(id, { reasons });
+      const main = reasons.find(x => x.kind === 'p') || reasons[0];
+      b.classList.add('goal');
+      b.insertAdjacentHTML('afterbegin', `<button class="lb-why" data-why="${esc(id)}" title="${esc(reasons.map(x => x.tag).join(' · '))}"><span>${esc(main.tag)}</span>${reasons.length > 1 ? `<i>+${reasons.length - 1}</i>` : ''}<b>?</b></button>`);
+    });
+    if (hint) hint.innerHTML = `<span class="goal-sw"></span> Posibilidades después de <b>${CN(src)}</b>${hover && !whyFor ? ' (vista previa)' : ''}: <b>${count}</b> marcadas · casa: <b>${esc(H.keyName(tonic, P.minor ? 'minor' : 'major'))}</b>` +
+      (goalKey ? ` · ahora suena a <b>${esc(goalKey)}</b> (casa temporal)` : '') + (pats.length ? ` · sigues ${pats.length} patrón(es) conocido(s)` : '') + '. Pulsa <b>?</b> para ver por qué.';
   }
 
   /* ---------------- Forma de guitarra (opcional) ---------------- */
@@ -3196,7 +3296,7 @@ const ChordLab = (() => {
   function onClick(e) {
     const t = e.target;
     const why = t.closest('.lb-why');
-    if (why) { const b = why.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball && goalSrc) { whyFor = { src: goalSrc, tgt: ball.chords[0] }; hover = null; helpRow = null; P.panelOpen = true; $('#labPanel', el).classList.remove('closed'); renderPanel(); } return; }
+    if (why) { const b = why.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball && goalSrc) { const ctx = contextProg(); whyFor = { src: goalSrc, tgt: ball.chords[0], ctx, goal: goalMap.get(why.dataset.why), key: goalKey }; hover = null; helpRow = null; P.panelOpen = true; $('#labPanel', el).classList.remove('closed'); renderPanel(); } return; }
     if (t.closest('.lb-c') && !longPressed) { whyFor = null; const b = t.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball) { hover = null; helpRow = null; addChords(ball.chords); } return; }
     longPressed = false;
     const pb = t.closest('.pb'); if (pb && !t.closest('.sn')) { sel = +pb.dataset.i; hover = null; helpRow = null; whyFor = null; renderProg(); renderPanel(); renderGuide(); if (!P.panelOpen) { P.panelOpen = true; savePrefs(); $('#labPanel', el).classList.remove('closed'); } return; }
@@ -3260,7 +3360,9 @@ const ChordLab = (() => {
     el.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('lab-more')) { P.moreOpen = e.target.open; savePrefs(); } }, true);
     // vista previa al pasar el mouse
     el.addEventListener('mouseover', e => { const c = e.target.closest('.lb-c'); if (!c) return; const b = c.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball && hover !== ball.chords[0]) { hover = ball.chords[0]; helpRow = null; whyFor = null; renderPanel(); } });
-    el.addEventListener('mouseout', e => { const c = e.target.closest('.lb-c'); if (!c || (e.relatedTarget && c.contains(e.relatedTarget))) return; if (hover) { hover = null; renderPanel(); } });
+    // Pasar del círculo a la etiqueta de la misma bola no cuenta como salir (si no, la etiqueta que aparece bajo el cursor entra en bucle).
+    el.addEventListener('mouseout', e => { const c = e.target.closest('.lb-c'); if (!c) return; const b = c.closest('.lb'); if (e.relatedTarget && b.contains(e.relatedTarget)) return; if (hover) { hover = null; renderPanel(); } });
+    el.addEventListener('mouseleave', e => { if (e.target.classList && e.target.classList.contains('lb') && hover) { hover = null; renderPanel(); } }, true);
     // mantener pulsado (móvil): explicación sin agregar
     el.addEventListener('touchstart', e => { if (e.target.closest('.lb-why')) return; const b = e.target.closest('.lb'); if (!b) return; longPressed = false; clearTimeout(lpTimer);
       lpTimer = setTimeout(() => { const ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball) { longPressed = true; hover = ball.chords[0]; helpRow = null; whyFor = null; P.panelOpen = true; $('#labPanel', el).classList.remove('closed'); renderPanel(); } }, 450); }, { passive: true });
@@ -3294,7 +3396,7 @@ const ChordLab = (() => {
     },
     close() { stop(); },
     // para pruebas
-    _debug: () => ({ rows, prog, tonic, describe, classify, analyze, catChords })
+    _debug: () => ({ rows, prog, tonic, sel, describe, classify, analyze, catChords, contextProg, patternNexts, detectKey })
   };
 })();
 
