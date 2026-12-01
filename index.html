@@ -247,6 +247,14 @@ body.wide main{max-width:1560px}
 .lb-st{color:#cfc4b6;margin-top:2px}
 .lb-in{position:absolute;top:0;right:2px;font-size:.58rem;background:#173a28;color:#8fe0b5;border:1px solid #2b7a52;border-radius:6px;padding:0 4px}
 .lb.goal{background:rgba(255,208,138,.13);box-shadow:inset 0 0 0 2px var(--accent2)}
+.lb-why{position:absolute;top:-4px;left:50%;transform:translateX(-50%);z-index:2;display:flex;align-items:center;gap:3px;font-size:.6rem;font-weight:700;background:#3a2a17;color:var(--accent2);border:1px solid var(--accent2);border-radius:6px;padding:0 3px 0 5px;cursor:pointer;max-width:118px;white-space:nowrap;line-height:1.5}
+.lb-why span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.lb-why b{flex:0 0 auto;display:inline-block;background:var(--accent2);color:#1b130a;border-radius:50%;width:12px;height:12px;line-height:12px;text-align:center;font-size:.58rem;margin-left:2px}
+.lb-why:hover{background:var(--accent2);color:#1b130a}
+.lb.goal .lb-in{top:auto;bottom:-2px}
+.lab-ghint{flex-basis:100%;font-size:.8rem;color:var(--text)}
+.lab-ghint:empty{display:none}
+.goal-sw{display:inline-block;width:12px;height:12px;border-radius:3px;box-shadow:inset 0 0 0 2px var(--accent2);background:rgba(255,208,138,.13);vertical-align:-1px}
 .lb.goal .lb-c{animation:goalp 1.2s ease-in-out infinite}
 @keyframes goalp{0%,100%{box-shadow:0 0 0 0 rgba(255,208,138,.0)}50%{box-shadow:0 0 0 5px rgba(255,208,138,.45)}}
 .lab-panel{position:sticky;bottom:0;z-index:5;background:rgba(31,26,23,.97);backdrop-filter:blur(6px);border:1px solid var(--accent);border-radius:var(--radius) var(--radius) 0 0;margin-top:14px;max-height:40vh;display:flex;flex-direction:column}
@@ -2736,8 +2744,9 @@ const ChordLab = (() => {
       <details class="lab-more" ${P.moreOpen ? 'open' : ''}><summary>Más modos (melódica, dórico, frigio, lidio, mixolidio, locrio)</summary>${byG('more').map(rowHTML).join('')}</details>
       <h3 class="lab-gh">Recursos</h3>${byG('res').map(rowHTML).join('')}`;
     $('#labLegend', el).innerHTML = ROW_DEFS.map(d => `<span class="lleg"><i style="background:${colorOf(d.id)}"></i>${esc(d.short)}</span>`).join('') +
-      `<span class="lleg"><i style="background:${OTHER_COLOR}"></i>Otros</span><button class="btn small" data-a="resetColors">Restaurar colores</button>`;
+      `<span class="lleg"><i style="background:${OTHER_COLOR}"></i>Otros</span><button class="btn small" data-a="resetColors">Restaurar colores</button><div class="lab-ghint" id="labGoalHint"></div>`;
     highlightGoals();
+    renderPanel();
   }
   function renderProg() {
     renderTools();
@@ -2830,19 +2839,68 @@ const ChordLab = (() => {
     if (helpRow) {
       const d = ROW_DEFS[ROW_IDX[helpRow]], r = rows.find(x => x.id === helpRow);
       body = `<div class="lx-head"><span class="lx-ball" style="--c:${colorOf(helpRow)};--t:${textOn(colorOf(helpRow))}">?</span><div><b>${esc(r ? r.title : d.short)}</b><p>${esc(LAB_ROW_HELP[helpRow] || '')}</p></div></div>`;
+    } else if (whyFor) {
+      const r = relation(whyFor.src, whyFor.tgt), cs = colorOf(whyFor.src.row), ct = colorOf(whyFor.tgt.row);
+      body = `<div class="lx-head"><span class="lx-ball" style="--c:${cs};--t:${textOn(cs)}">${CN(whyFor.src)}</span><span class="larr">→</span><span class="lx-ball" style="--c:${ct};--t:${textOn(ct)}">${CN(whyFor.tgt)}</span>
+        <div><b>${esc(r.tag)}</b> <span class="muted small">(${esc(H.roman(whyFor.src, tonic))} → ${esc(H.roman(whyFor.tgt, tonic))})</span><p>${r.text}</p>
+        <p class="muted small">Son tendencias habituales, no reglas. Haz clic en la bola para agregarla.</p></div></div>`;
     } else if (hover) body = explainHTML(hover, false) + '<p class="muted small">Vista previa: haz clic en la bola para agregarla.</p>';
     else if (sel != null && prog[sel]) body = `<div class="lx-cols"><div>${explainHTML(prog[sel], true)}</div><div>${editorHTML(sel)}</div></div>`;
     else body = '<p class="muted">Pasa el mouse (o mantén pulsada) una bola para ver de dónde sale y qué hace. Haz clic en un acorde de la progresión para editarlo.</p>';
     p.innerHTML = `<button class="lx-toggle" data-a="panel">${P.panelOpen ? '▾' : '▴'} Explicación${sel != null && !hover && !helpRow ? ' y editor' : ''}</button><div class="lx-body">${body}</div>`;
-    const target = hover || (sel != null ? prog[sel] : null);
-    highlightGoals(target ? describe(target).targets : null);
+    const target = whyFor ? whyFor.src : hover || (sel != null ? prog[sel] : null);
+    highlightGoals(target ? describe(target).targets : null, target);
     if (P.showFb && target && $('#labFb', el)) drawShape(target);
   }
-  function highlightGoals(targets) {
+  /* Por qué el acorde b suena bien después de a: etiqueta corta + explicación. */
+  function relation(a, b) {
+    const ds = H.mod(H.pc(b.root) - H.pc(a.root), 12), sa = H.semisFrom(a, tonic), sb = H.semisFrom(b, tonic);
+    const A = H.notes(a), B = H.notes(b), Bp = B.map(H.pc), bn = CN(b), an = CN(a);
+    const common = A.filter(n => Bp.includes(H.pc(n)));
+    const moves = [];
+    A.forEach(n => { if (Bp.includes(H.pc(n))) return; B.forEach(m => { const d = H.mod(H.pc(m) - H.pc(n), 12); if (d === 1 || d === 11) { const t = `${N(n)} → ${N(m)} (${d === 1 ? 'sube' : 'baja'} ½ tono)`; if (!moves.includes(t)) moves.push(t); } }); });
+    const dom = H.major3(a) && (a.sev === 'm' || a.dom);
+    const plural = n => n === 1 ? '1 nota común' : n + ' notas comunes';
+    let tag, text;
+    if (a.q === 'd' && ds === 1) { tag = 'bajo ↑ ½ tono'; text = `Disminuido de paso: el bajo sube medio tono hasta ${bn} y todo el acorde "empuja" hacia él.`; }
+    else if (dom && ds === 11) { tag = 'bajo ↓ ½ tono'; text = `Sustituto tritonal: ${an} tiene el mismo tritono que la dominante de ${bn}, y su bajo baja medio tono hasta él.`; }
+    else if (sa === 7 && sb === 9 && b.q === 'm') { tag = 'cadencia rota'; text = `El oído espera volver a la tónica y llega a ${bn}: sorpresa suave, porque ${bn} comparte dos notas con la tónica.`; }
+    else if (sa === 7 && sb === 8) { tag = 'rota dramática'; text = `En lugar de volver a casa, ${an} cae en ${bn} (♭VI): sorpresa oscura.`; }
+    else if (sb === 0 && sa === 5 && a.q === 'm') { tag = 'plagal menor'; text = `Cadencia plagal menor (iv → I): agridulce. Su ${N(H.add(tonic, 5, 8))} baja medio tono a ${N(H.add(tonic, 4, 7))}.`; }
+    else if (sb === 0 && sa === 5) { tag = 'plagal'; text = 'Cadencia plagal (IV → I), el "amén": cierre tranquilo, sin la tensión de la dominante.'; }
+    else if (sb === 0 && sa === 10) { tag = a.sev === 'm' ? 'backdoor' : 'subtónica'; text = a.sev === 'm' ? `Backdoor (♭VII7 → I): resuelve "por la puerta de atrás"; su 7ª baja medio tono a la 5ª de ${bn}.` : 'Subtónica (♭VII → I): el bajo sube un tono entero; resuelve abierto y modal, sin la urgencia de la sensible.'; }
+    else if (ds === 5) {
+      tag = dom || sa === 7 || a.row === 'secdom' ? '↓5ª resuelve' : '↓5ª';
+      text = 'El bajo baja una quinta (o sube una cuarta): es el movimiento de fundamental más fuerte de la armonía.';
+      if (H.major3(a)) { const third = H.add(a.root, 2, 4); if (H.mod(H.pc(b.root) - H.pc(third), 12) === 1) text += ` La 3ª de ${an} (${N(third)}) funciona como sensible: sube medio tono a ${N(b.root)}.`; }
+    }
+    else if (ds === 2) { tag = 'sube un tono'; text = 'El bajo sube por grado conjunto: movimiento suave y con impulso (como IV → V o ♭VI → ♭VII).'; }
+    else if (ds === 10) { tag = 'baja un tono'; text = 'El bajo baja por grado conjunto: movimiento natural y fluido.'; }
+    else if ([3, 4, 8, 9].includes(ds)) { tag = plural(common.length); text = `Relación de terceras: ${an} y ${bn} comparten notas, por eso el cambio suena suave aunque cambie el color.`; }
+    else if (ds === 7) { tag = '↑5ª'; text = 'El bajo sube una quinta: se aleja de casa y abre tensión (por ejemplo, de I a V).'; }
+    else { tag = common.length ? plural(common.length) : 'contraste'; text = common.length ? 'Comparten notas, lo que hace el cambio más suave.' : 'No comparten notas: es un cambio de color marcado.'; }
+    if (common.length) text += ` Notas comunes: ${common.map(N).join(', ')}.`;
+    if (moves.length) text += ` Se mueven por semitono: ${moves.slice(0, 3).join('; ')}.`;
+    return { tag, text };
+  }
+  let goalSrc = null, whyFor = null;
+  function highlightGoals(targets, src) {
+    goalSrc = targets && src ? src : null;
+    // Sin calidad explícita, se usa la del acorde de tu escala en ese grado (después de G: C y Am, no Cm).
+    const pq = {}; (rows[0] ? rows[0].balls : []).forEach(x => { pq[H.semisFrom(x.chords[0], tonic)] = qClass(x.chords[0]); });
     $$('.lb', el).forEach(b => {
-      const on = targets && targets.some(t => +b.dataset.semis === t.s && (!t.q || b.dataset.q === t.q));
+      const skip = b.classList.contains('pair') || b.dataset.row === 'color';
+      const on = !skip && targets && targets.some(t => +b.dataset.semis === t.s && b.dataset.q === (t.q || pq[t.s] || b.dataset.q));
       b.classList.toggle('goal', !!on);
+      const old = b.querySelector('.lb-why'); if (old) old.remove();
+      if (on && src) {
+        const ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (!ball) return;
+        const r = relation(src, ball.chords[0]);
+        b.insertAdjacentHTML('afterbegin', `<button class="lb-why" data-why="1" title="¿Por qué suena bien después de ${esc(H.chordName(src))}?"><span>${esc(r.tag)}</span><b>?</b></button>`);
+      }
     });
+    const hint = $('#labGoalHint', el);
+    if (hint) hint.innerHTML = goalSrc ? `<span class="goal-sw"></span> Borde amarillo: lo que suele sonar bien después de <b>${CN(goalSrc)}</b>${hover ? ' (vista previa)' : ' (acorde seleccionado)'}. Pulsa <b>?</b> en la etiqueta para saber por qué.` : '';
   }
 
   /* ---------------- Forma de guitarra (opcional) ---------------- */
@@ -3111,9 +3169,11 @@ const ChordLab = (() => {
   }
   function onClick(e) {
     const t = e.target;
-    if (t.closest('.lb-c') && !longPressed) { const b = t.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball) { hover = null; helpRow = null; addChords(ball.chords); } return; }
+    const why = t.closest('.lb-why');
+    if (why) { const b = why.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball && goalSrc) { whyFor = { src: goalSrc, tgt: ball.chords[0] }; hover = null; helpRow = null; P.panelOpen = true; $('#labPanel', el).classList.remove('closed'); renderPanel(); } return; }
+    if (t.closest('.lb-c') && !longPressed) { whyFor = null; const b = t.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball) { hover = null; helpRow = null; addChords(ball.chords); } return; }
     longPressed = false;
-    const pb = t.closest('.pb'); if (pb && !t.closest('.sn')) { sel = +pb.dataset.i; hover = null; helpRow = null; renderProg(); renderPanel(); renderGuide(); if (!P.panelOpen) { P.panelOpen = true; savePrefs(); $('#labPanel', el).classList.remove('closed'); } return; }
+    const pb = t.closest('.pb'); if (pb && !t.closest('.sn')) { sel = +pb.dataset.i; hover = null; helpRow = null; whyFor = null; renderProg(); renderPanel(); renderGuide(); if (!P.panelOpen) { P.panelOpen = true; savePrefs(); $('#labPanel', el).classList.remove('closed'); } return; }
     const sn = t.closest('.sn'); if (sn && sel != null && t.closest('.led-staff')) {
       const k = +sn.dataset.k, vi = progVoicings()[sel], p = k >= 100 ? H.bassPitch(vi.v) : vi.v[k];
       editSel(c => { const note = { l: p.l, a: p.a }; const bi = H.baseTones(c).findIndex(x => H.pc(H.noteOf(c, x)) === H.pc(note)); c.invManual = true; if (bi >= 0) { c.inv = bi; c.slash = null; } else { c.slash = note; c.inv = 0; } });
@@ -3173,11 +3233,11 @@ const ChordLab = (() => {
     el.addEventListener('change', onChange);
     el.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('lab-more')) { P.moreOpen = e.target.open; savePrefs(); } }, true);
     // vista previa al pasar el mouse
-    el.addEventListener('mouseover', e => { const b = e.target.closest('.lb'); if (!b) return; const ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball && hover !== ball.chords[0]) { hover = ball.chords[0]; helpRow = null; renderPanel(); } });
-    el.addEventListener('mouseout', e => { const b = e.target.closest('.lb'); if (!b || (e.relatedTarget && b.contains(e.relatedTarget))) return; if (hover) { hover = null; renderPanel(); } });
+    el.addEventListener('mouseover', e => { const c = e.target.closest('.lb-c'); if (!c) return; const b = c.closest('.lb'), ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball && hover !== ball.chords[0]) { hover = ball.chords[0]; helpRow = null; whyFor = null; renderPanel(); } });
+    el.addEventListener('mouseout', e => { const c = e.target.closest('.lb-c'); if (!c || (e.relatedTarget && c.contains(e.relatedTarget))) return; if (hover) { hover = null; renderPanel(); } });
     // mantener pulsado (móvil): explicación sin agregar
-    el.addEventListener('touchstart', e => { const b = e.target.closest('.lb'); if (!b) return; longPressed = false; clearTimeout(lpTimer);
-      lpTimer = setTimeout(() => { const ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball) { longPressed = true; hover = ball.chords[0]; helpRow = null; P.panelOpen = true; $('#labPanel', el).classList.remove('closed'); renderPanel(); } }, 450); }, { passive: true });
+    el.addEventListener('touchstart', e => { if (e.target.closest('.lb-why')) return; const b = e.target.closest('.lb'); if (!b) return; longPressed = false; clearTimeout(lpTimer);
+      lpTimer = setTimeout(() => { const ball = findBall({ row: b.dataset.row, key: b.dataset.key }); if (ball) { longPressed = true; hover = ball.chords[0]; helpRow = null; whyFor = null; P.panelOpen = true; $('#labPanel', el).classList.remove('closed'); renderPanel(); } }, 450); }, { passive: true });
     el.addEventListener('touchend', () => clearTimeout(lpTimer));
     el.addEventListener('touchmove', () => clearTimeout(lpTimer), { passive: true });
     el.addEventListener('contextmenu', e => { if (e.target.closest('.lb')) e.preventDefault(); });
